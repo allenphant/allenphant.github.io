@@ -68,7 +68,7 @@ const label = `Language distribution chart: ${top.map((l) => `${l.name} ${l.perc
   </div>
 
   {/* Legend */}
-  <div class="flex-1 grid grid-cols-2 gap-3 w-full">
+  <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
     {top.map((lang) => (
       <div class="flex items-center gap-3 p-3 rounded-xl bg-black/[0.03] border border-black/[0.06]">
         <span class="w-3 h-3 rounded-full shrink-0" style={`background-color: ${lang.color}`}></span>

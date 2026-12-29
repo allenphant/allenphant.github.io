@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react";
+import { CONTACT_EMAIL } from "../lib/site";
 
 // Formspree form ID, injected at build time (PUBLIC_FORMSPREE_ID).
 // When it is not set, the form falls back to opening the visitor's
 // mail client with the message prefilled, so it never silently fails.
 const FORMSPREE_ID: string = import.meta.env.PUBLIC_FORMSPREE_ID ?? "";
-const CONTACT_EMAIL = "contact@allenphant.dev";
 
 export default function ContactForm() {
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "mailto" | "error">("idle");
