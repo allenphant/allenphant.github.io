@@ -108,6 +108,7 @@ export default function ProjectSearch({ repos }: Props) {
           <input
             type="text"
             placeholder="Search projects..."
+            aria-label="Search projects"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-11 pr-4 py-2.5 bg-white border border-[#D9D0C8] rounded-[4px] text-[#2D2D2D] placeholder-[#626A79] text-sm font-light focus:outline-none focus:border-[#2D2D2D] transition-colors duration-200"
@@ -123,6 +124,7 @@ export default function ProjectSearch({ repos }: Props) {
             <span className="text-[11px] text-[#626A79] uppercase tracking-widest font-light w-12 shrink-0">Type</span>
             <button
               onClick={() => setSelectedType(null)}
+              aria-pressed={!selectedType}
               className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] ${
                 !selectedType
                   ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -135,6 +137,7 @@ export default function ProjectSearch({ repos }: Props) {
               <button
                 key={type}
                 onClick={() => setSelectedType(selectedType === type ? null : type)}
+                aria-pressed={selectedType === type}
                 className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] ${
                   selectedType === type
                     ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -153,6 +156,7 @@ export default function ProjectSearch({ repos }: Props) {
             <span className="text-[11px] text-[#626A79] uppercase tracking-widest font-light w-12 shrink-0">Status</span>
             <button
               onClick={() => setSelectedStatus(null)}
+              aria-pressed={!selectedStatus}
               className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] ${
                 !selectedStatus
                   ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -165,6 +169,7 @@ export default function ProjectSearch({ repos }: Props) {
               <button
                 key={status}
                 onClick={() => setSelectedStatus(selectedStatus === status ? null : status)}
+                aria-pressed={selectedStatus === status}
                 className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] ${
                   selectedStatus === status
                     ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -182,6 +187,7 @@ export default function ProjectSearch({ repos }: Props) {
           <span className="text-[11px] text-[#626A79] uppercase tracking-widest font-light w-12 shrink-0">Lang</span>
           <button
             onClick={() => setSelectedLang(null)}
+            aria-pressed={!selectedLang}
             className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] ${
               !selectedLang
                 ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -194,6 +200,7 @@ export default function ProjectSearch({ repos }: Props) {
             <button
               key={lang.name}
               onClick={() => setSelectedLang(selectedLang === lang.name ? null : lang.name)}
+              aria-pressed={selectedLang === lang.name}
               className={`px-3 py-1 text-xs font-light tracking-wide transition-all duration-200 border rounded-[2px] flex items-center gap-1.5 ${
                 selectedLang === lang.name
                   ? "bg-[#2D2D2D] text-white border-[#2D2D2D]"
@@ -238,9 +245,9 @@ export default function ProjectSearch({ repos }: Props) {
               >
                 {/* Header */}
                 <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-base font-normal text-[#2D2D2D] truncate tracking-wide">
+                  <h2 className="text-base font-normal text-[#2D2D2D] truncate tracking-wide">
                     {repo.name}
-                  </h3>
+                  </h2>
                   <div className="flex items-center gap-2 shrink-0">
                     {statusTag && (
                       <span className="px-2 py-0.5 text-[10px] font-light text-[#5A5A5A] bg-[#E8DDD4] border border-[#D9D0C8] rounded-[2px] tracking-wide">
@@ -264,9 +271,11 @@ export default function ProjectSearch({ repos }: Props) {
                 </div>
 
                 {/* Description */}
-                <p className="text-sm text-[#5A5A5A] line-clamp-2 flex-1 font-light leading-relaxed">
-                  {repo.description || "No description provided."}
-                </p>
+                <div className="flex-1">
+                  <p className="text-sm text-[#5A5A5A] line-clamp-2 font-light leading-relaxed">
+                    {repo.description || "No description provided."}
+                  </p>
+                </div>
 
                 {/* Footer */}
                 <div className="flex items-center justify-between text-xs text-[#626A79] mt-auto">

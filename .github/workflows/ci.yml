@@ -1,0 +1,43 @@
+name: CI
+
+# Type-check and build pull requests. This workflow never deploys: only
+# deploy.yml has the Pages permissions, and it does not run on pull requests.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          # Astro 7 needs Node >= 22.23.4; don't reuse an older cached 22.x
+          check-latest: true
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run check
+
+      - name: Build
+        run: npm run build
+        env:
+          # The GH_PAT secret is unavailable to fork and Dependabot PRs, and the
+          # build refuses to run without a token in CI. The read-only workflow
+          # token is always available and can read the same public data.
+          GH_PAT: ${{ github.token }}
+          GH_USERNAME: allenphant

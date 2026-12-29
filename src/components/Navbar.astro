@@ -1,14 +1,15 @@
 ---
 const navLinks = [
   { href: "/", label: "Home" },
-  { href: "/about", label: "About" },
-  { href: "/projects", label: "Projects" },
-  { href: "/skills", label: "Skills" },
-  { href: "/contact", label: "Contact" },
+  { href: "/about/", label: "About" },
+  { href: "/projects/", label: "Projects" },
+  { href: "/skills/", label: "Skills" },
+  { href: "/contact/", label: "Contact" },
 ];
 
-// Built pages live at "/about/" etc. while links are "/about": compare
-// without the trailing slash so the current page is actually highlighted.
+// Links use the built URL ("/about/") because GitHub Pages answers "/about"
+// with a 301. Compare without the trailing slash so the current page is
+// highlighted either way.
 const normalize = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 const currentPath = normalize(Astro.url.pathname);
 ---
@@ -25,10 +26,10 @@ const currentPath = normalize(Astro.url.pathname);
       {navLinks.map((link) => (
         <a
           href={link.href}
-          aria-current={currentPath === link.href ? "page" : undefined}
+          aria-current={currentPath === normalize(link.href) ? "page" : undefined}
           class:list={[
             "px-4 py-2 text-sm font-light tracking-wide transition-colors duration-200",
-            currentPath === link.href
+            currentPath === normalize(link.href)
               ? "text-[#2D2D2D] border-b border-[#2D2D2D]"
               : "text-[#626A79] hover:text-[#2D2D2D]",
           ]}
@@ -61,10 +62,10 @@ const currentPath = normalize(Astro.url.pathname);
       {navLinks.map((link) => (
         <a
           href={link.href}
-          aria-current={currentPath === link.href ? "page" : undefined}
+          aria-current={currentPath === normalize(link.href) ? "page" : undefined}
           class:list={[
             "px-4 py-3 text-sm font-light tracking-wide transition-colors duration-200",
-            currentPath === link.href
+            currentPath === normalize(link.href)
               ? "text-[#2D2D2D]"
               : "text-[#626A79] hover:text-[#2D2D2D]",
           ]}
