@@ -68,7 +68,6 @@ const GUTTER      = 60
 const CURSOR_SIZE = 128
 const FADE_PX     = 80
 const PARA_GAP    = Math.round(LINE_HEIGHT * 0.75)
-const GROW_HEADROOM = LINE_HEIGHT * 4  // spare room when the canvas has to grow, so it rarely grows twice
 const LAYOUT_MAX_HEIGHT = 20000  // generous upper bound for text layout (px)
 
 // Simulation constants are tuned per 60Hz frame; elapsed time is converted to
@@ -533,9 +532,9 @@ export default function FrierenLiquidText() {
           lastLine.y + LINE_HEIGHT,
           mimicPlaced ? mimicY + MIMIC_SIZE / 2 : 0
         ) + GUTTER
-        const fits = canvasFitted ? contentBottom - GUTTER + 8 <= canvasH : Math.abs(contentBottom - canvasH) < 1
+        const fits = canvasFitted ? contentBottom - GUTTER + 8 <= canvasH : Math.abs(contentBottom - canvasH) <= LINE_HEIGHT
         if (!fits) {
-          canvasH = contentBottom + (canvasFitted ? GROW_HEADROOM : 0)
+          canvasH = contentBottom
           const dpr = window.devicePixelRatio || 1
           canvas.height = canvasH * dpr
           canvas.style.height = `${canvasH}px`
