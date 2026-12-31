@@ -18,6 +18,7 @@ npm install
 npm run dev      # http://localhost:4321
 npm run build    # production build → ./dist/
 npm run preview  # preview build locally
+npm run check    # type-check .astro and .ts(x) files
 ```
 
 Copy `.env.example` to `.env` and fill in your `GH_PAT` and `GH_USERNAME` before running locally.

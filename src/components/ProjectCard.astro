@@ -33,9 +33,11 @@ const timeAgo = (date: string) => {
   </div>
 
   <!-- Description -->
-  <p class="text-sm text-[#5A5A5A] line-clamp-2 flex-1 font-light leading-relaxed">
-    {repo.description || "No description provided."}
-  </p>
+  <div class="flex-1">
+    <p class="text-sm text-[#5A5A5A] line-clamp-2 font-light leading-relaxed">
+      {repo.description || "No description provided."}
+    </p>
+  </div>
 
   <!-- Footer -->
   <div class="flex items-center justify-between text-xs text-[#626A79]">

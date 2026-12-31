@@ -2,12 +2,12 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import ProjectSearch from "../components/ProjectSearch";
 import { fetchUserRepos, handleGitHubError } from "../lib/github";
-import type { ProjectsConfig } from "../lib/types";
+import type { GitHubRepo, ProjectsConfig } from "../lib/types";
 import projectsConfig from "../data/projects.json";
 
 const config = projectsConfig as ProjectsConfig;
 
-let repos = [];
+let repos: GitHubRepo[] = [];
 
 try {
   const allRepos = await fetchUserRepos();
