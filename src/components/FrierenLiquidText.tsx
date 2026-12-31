@@ -73,9 +73,10 @@ const LAYOUT_MAX_HEIGHT = 20000  // generous upper bound for text layout (px)
 // Simulation constants are tuned per 60Hz frame; elapsed time is converted to
 // "60Hz steps" so motion is identical at 60/120/144Hz.
 const FRAME_MS = 1000 / 60
-// A gap longer than this is a stall (hidden tab, suspended page), not a slow
-// frame: everything resumes where it stopped instead of skipping ahead.
-const STALL_MS = 250
+// A single gap longer than this is a pause (suspended page), not a slow frame:
+// everything resumes where it stopped. When such gaps keep coming, the page is
+// just very slow and they count as real time. Hidden tabs are handled separately.
+const PAUSE_MS = 1000
 
 const BEAM_DURATION    = 500
 const BEAM_TEXT_RADIUS = 40
@@ -258,6 +259,7 @@ export default function FrierenLiquidText() {
     let canvasFitted = false          // height has been fitted to the text since the last resize
 
     let beams: ZoltraakBeam[] = []
+    const pendingShots: [number, number][] = []  // clicks waiting for the next frame
 
     let mimicState: MimicAnimState = 'closed'
     let mimicX = -9999, mimicY = -9999  // placed dynamically after first layout pass
@@ -719,6 +721,7 @@ export default function FrierenLiquidText() {
 
     // ── Main render loop ──
     let lastTs = 0
+    let lastGapLong = false
     let inView = true          // canvas intersects the viewport (IntersectionObserver)
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
     let reducedMotion = motionQuery.matches
@@ -759,20 +762,31 @@ export default function FrierenLiquidText() {
       renderTextWithProximityColor(lines)
     }
 
+    function advance(dt: number) {
+      simTime += dt
+      updateCursor(cursor, dt / FRAME_MS)
+      if (cursor.spriteState !== 'trapped') pose = cursor.spriteState
+      updateRecoil(dt / FRAME_MS)
+      updateTrap(simTime)
+      checkMimicTrap(simTime)
+    }
+
     function render(rafTime: number) {
       scheduled = false
       // One clock for everything that moves, so nothing gets out of step on slow
       // frames, in a hidden tab or while scrolled out of view.
       const elapsed = lastTs ? rafTime - lastTs : FRAME_MS
-      const dt = elapsed > STALL_MS ? FRAME_MS : Math.max(0.1, elapsed)
+      const longGap = elapsed > PAUSE_MS
+      const dt = longGap && !lastGapLong ? FRAME_MS : Math.max(0.1, elapsed)
+      lastGapLong = longGap
       lastTs = rafTime
-      simTime += dt
+      // Slow frames are simulated in 60Hz-sized steps, so thresholds, the trap
+      // and pose changes behave the same at any frame rate.
+      const count = Math.max(1, Math.round(dt / FRAME_MS))
+      for (let i = 0; i < count; i++) advance(dt / count)
       const timestamp = simTime
-      updateCursor(cursor, dt / FRAME_MS)
-      if (cursor.spriteState !== 'trapped') pose = cursor.spriteState
-      updateRecoil(dt / FRAME_MS)
-      updateTrap(timestamp)
-      checkMimicTrap(timestamp)
+      // Shots start on the frame that first shows them, however long it took
+      for (const [x, y] of pendingShots.splice(0)) fireZoltraak(x, y)
       updateBeams()
 
       const key = staticLayerKey()
@@ -855,7 +869,8 @@ export default function FrierenLiquidText() {
     const onMouseDown = (e: MouseEvent) => {
       if (reducedMotion || e.button !== 0 || e.target !== canvas) return
       const [cx, cy] = pointerToCanvas(e.clientX, e.clientY)
-      fireZoltraak(cx, cy)
+      pendingShots.push([cx, cy])
+      scheduleRender()
     }
     // Mobile browsers fire resize when the URL bar shows/hides while
     // scrolling; layout only depends on width, so ignore height-only changes.
@@ -874,7 +889,7 @@ export default function FrierenLiquidText() {
         cursor.x = cursor.y = cursor.mouseX = cursor.mouseY = -9999
         resetRecoil(); cursor.attackTimer = 0
         cursor.trapped = false; trapActive = false; trapArmed = true
-        beams = []; mimicState = 'closed'; fernState = 'idle'; fernX = -200
+        beams = []; pendingShots.length = 0; mimicState = 'closed'; fernState = 'idle'; fernX = -200
         lastClientX = null
       } else {
         canvas.style.cursor = 'none'
@@ -882,6 +897,9 @@ export default function FrierenLiquidText() {
       layerKey = ''
       scheduleRender()
     }
+
+    // Time spent in a hidden tab does not count, however short
+    const onVisibilityChange = () => { lastTs = 0; lastGapLong = false }
 
     const observer = new IntersectionObserver((entries) => {
       inView = entries.some(e => e.isIntersecting)
@@ -894,6 +912,7 @@ export default function FrierenLiquidText() {
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onResize)
     motionQuery.addEventListener('change', applyMotionPreference)
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     // ── Init ──
     let disposed = false
@@ -915,6 +934,7 @@ export default function FrierenLiquidText() {
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onResize)
       motionQuery.removeEventListener('change', applyMotionPreference)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])
 
