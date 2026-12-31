@@ -5,6 +5,9 @@ export type Rect = { x: number; y: number; width: number; height: number }
 export type Interval = { left: number; right: number }
 export type PositionedLine = { x: number; y: number; text: string; width: number; slotWidth: number; isLastLine?: boolean }
 
+/** Slots narrower than this (px) are left empty instead of holding a stray word. */
+const MIN_SLOT_WIDTH = 48
+
 /**
  * Given one allowed horizontal interval and a set of blocked intervals,
  * carve out the remaining usable text slots for one text line band.
@@ -28,8 +31,8 @@ export function carveTextLineSlots(base: Interval, blocked: Interval[]): Interva
     slots = next
   }
 
-  // Discard absurdly narrow slivers
-  return slots.filter(slot => slot.right - slot.left >= 24)
+  // Discard narrow slivers
+  return slots.filter(slot => slot.right - slot.left >= MIN_SLOT_WIDTH)
 }
 
 /**
@@ -41,7 +44,9 @@ export function carveTextLineSlots(base: Interval, blocked: Interval[]): Interva
  * 2. Carve out usable slots with carveTextLineSlots()
  * 3. Render text in ALL available slots at this y (left AND right of obstacle)
  *    — this produces the two-sided wrap-around "water flow" effect
- * 4. Call layoutNextLine() for each slot, advancing the text cursor each time
+ * 4. Call layoutNextLine() for each slot, advancing the text cursor each time.
+ *    A slot too narrow for the next word is left empty: the word moves on to the
+ *    next slot whole instead of being cut in the middle.
  */
 export function layoutColumn(
   prepared: PreparedTextWithSegments,
@@ -81,6 +86,9 @@ export function layoutColumn(
         exhausted = true
         break
       }
+      // graphemeIndex > 0 means the line ends inside a word. Only accept that
+      // when the word would not fit an unobstructed line either.
+      if (line.end.graphemeIndex > 0 && slotWidth < region.width) continue
       lines.push({
         x: slot.left,
         y: lineTop,

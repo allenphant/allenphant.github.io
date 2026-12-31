@@ -1,8 +1,14 @@
 const LERP_FACTOR = 0.01
 
-// Speed thresholds (lerp-pixels per frame)
-const SPEED_GLIDING = 1
-const SPEED_DASHING = 6.4
+// Speed thresholds (lerp-pixels per frame). Leaving a pose needs a lower speed
+// than entering it, so hovering around a threshold does not flicker.
+const SPEED_GLIDING      = 1
+const SPEED_GLIDING_EXIT = 0.7
+const SPEED_DASHING      = 6.4
+const SPEED_DASHING_EXIT = 5.2
+
+/** The target must be this far (px) past the cursor before the sprite turns around. */
+const FACING_DEAD_ZONE = 20
 
 export type SpriteState = 'idle' | 'gliding' | 'dashing' | 'attacking' | 'trapped'
 
@@ -92,22 +98,22 @@ export function updateCursor(state: CursorState, steps = 1): void {
   if (Math.abs(state.recoilVy) < RECOIL_EPS) state.recoilVy = 0
   state.speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy)
 
-  // Facing direction: follow mouse position relative to cursor (instant, no dead zone needed)
+  // Facing direction: follow the mouse, with a dead zone so small movements
+  // around the sprite don't flip it. Held while attacking so the staff stays
+  // on the side the beam comes from.
   const dx = state.mouseX - state.x
-  if (dx < 0) {
-    state.facingLeft = true
-  } else if (dx > 0) {
-    state.facingLeft = false
-  }
+  if (state.attackTimer <= 0 && Math.abs(dx) > FACING_DEAD_ZONE) state.facingLeft = dx < 0
 
   // Sprite state machine — attack takes priority.
   // attackTimer counts 60Hz frames, so it is decremented by elapsed steps.
+  const dashingAt = state.spriteState === 'dashing' ? SPEED_DASHING_EXIT : SPEED_DASHING
+  const glidingAt = state.spriteState === 'gliding' || state.spriteState === 'dashing' ? SPEED_GLIDING_EXIT : SPEED_GLIDING
   if (state.attackTimer > 0) {
     state.attackTimer = Math.max(0, state.attackTimer - steps)
     state.spriteState = 'attacking'
-  } else if (state.speed >= SPEED_DASHING) {
+  } else if (state.speed >= dashingAt) {
     state.spriteState = 'dashing'
-  } else if (state.speed >= SPEED_GLIDING) {
+  } else if (state.speed >= glidingAt) {
     state.spriteState = 'gliding'
   } else {
     state.spriteState = 'idle'

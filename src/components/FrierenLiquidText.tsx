@@ -28,7 +28,6 @@ import _fernWalkF3Src    from '../../animation/fern_walk4_f3.png?url'
 import _fernWalkF4Src    from '../../animation/fern_walk4_f4.png?url'
 import _fernWalkF5Src    from '../../animation/fern_walk4_f5.png?url'
 import _fernWalkF6Src    from '../../animation/fern_walk4_f6.png?url'
-import _fernWalkF7Src    from '../../animation/fern_walk4_f7.png?url'
 import _fernPullF0Src    from '../../animation/fern_pulling_f0.png?url'
 import _fernPullF1Src    from '../../animation/fern_pulling_f1.png?url'
 import _flowerSrc        from '../../animation/flower_nobg_128.png?url'
@@ -55,7 +54,6 @@ const fernWalkF3Src   = _fernWalkF3Src   as string
 const fernWalkF4Src   = _fernWalkF4Src   as string
 const fernWalkF5Src   = _fernWalkF5Src   as string
 const fernWalkF6Src   = _fernWalkF6Src   as string
-const fernWalkF7Src   = _fernWalkF7Src   as string
 const fernPullF0Src   = _fernPullF0Src   as string
 const fernPullF1Src   = _fernPullF1Src   as string
 const flowerSrc       = _flowerSrc       as string
@@ -70,33 +68,53 @@ const GUTTER      = 60
 const CURSOR_SIZE = 128
 const FADE_PX     = 80
 const PARA_GAP    = Math.round(LINE_HEIGHT * 0.75)
+const GROW_HEADROOM = LINE_HEIGHT * 4  // spare room when the canvas has to grow, so it rarely grows twice
 const LAYOUT_MAX_HEIGHT = 20000  // generous upper bound for text layout (px)
 
 // Simulation constants are tuned per 60Hz frame; elapsed time is converted to
 // "60Hz steps" so motion is identical at 60/120/144Hz.
-const FRAME_MS        = 1000 / 60
-const MAX_FRAME_STEPS = 3      // clamp after stalls so nothing teleports
+const FRAME_MS = 1000 / 60
+// A gap longer than this is a stall (hidden tab, suspended page), not a slow
+// frame: everything resumes where it stopped instead of skipping ahead.
+const STALL_MS = 250
 
 const BEAM_DURATION    = 500
 const BEAM_TEXT_RADIUS = 40
+// Recoil is a damped offset from the followed position, so it always returns
+// to zero and rapid clicks cannot push Frieren backwards across the page.
+const RECOIL_PX        = 14    // peak offset of a single shot
+const RECOIL_DAMPING   = 0.25  // per 60Hz step; the peak is reached after 1/this steps
 
 const MIMIC_HITBOX_R   = 70
+const TRAP_REARM_R     = 85    // must get this far from the mimic before it can bite again
 const FERN_RUN_MS      = 2000  // Fern's walk to the mimic takes a fixed time, on any refresh rate
+const FERN_RUN_RAMP    = 0.2   // share of the walk spent speeding up, and again slowing down
 const TRAP_COOLDOWN_MS = 3000
 const PULL_DURATION_MS = 1500
 
 const MIMIC_SIZE      = 128
 const MIMIC_CHOMP_FPS = 8
 const MIMIC_CHEW_FPS  = 4
+const MIMIC_CHOMP_MS  = 4 * 1000 / MIMIC_CHOMP_FPS  // the 4-frame bite plays through exactly once
 const FERN_SIZE       = 128   // 2x the 64px sprite
 const FERN_PULL_SIZE  = 192   // 3x
-const FERN_WALK_FPS   = 6
+const FERN_WALK_STEP  = 22    // px of ground one walk frame covers (measured from the planted foot)
 const FERN_PULL_FPS   = 3
 const SPRITE_FPS      = 2
 const ATTACKING_FPS   = 4
 // Staff tip (beam origin) relative to Frieren's centre, as a fraction of her draw size
 const STAFF_TIP_X     = 0.37
 const STAFF_TIP_Y     = -0.107
+
+// The poses are not drawn at the same place in their 64x64 cells. Offsets in
+// sprite pixels (x is towards the facing side) that line the bodies up, so a
+// pose change does not make her hop.
+const POSE_OFFSET: Record<Pose, [number, number]> = {
+  idle:      [1, 2],
+  gliding:   [0, 0],
+  dashing:   [0, -2],
+  attacking: [5, 1],
+}
 
 // Sprites are 64x64 pixel art. Draw them at a whole number of *device* pixels
 // per sprite pixel and at device-pixel-aligned positions, so every sprite pixel
@@ -123,13 +141,14 @@ const BG_FLOWERS = Array.from({ length: 40 }, () => ({
 }))
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+type Pose = Exclude<SpriteState, 'trapped'>
 type ZoltraakBeam = {
   x1: number; y1: number; x2: number; y2: number
   startTime: number
 }
 type MimicAnimState = 'closed' | 'chomping' | 'chewing'
 type RowBounds = { left: number; right: number } | null
-interface Hitmap { rows: RowBounds[]; size: number; img: HTMLImageElement; facingLeft: boolean }
+interface Hitmap { rows: RowBounds[]; size: number }
 
 // ─── Pure helpers ─────────────────────────────────────────────────────────────
 function loadFrames(srcs: string[], onReady: () => void): HTMLImageElement[] {
@@ -155,6 +174,19 @@ function lerpColor(from: string, to: string, t: number): string {
 
 function spriteScale(state: SpriteState): [number, number] {
   return state === 'dashing' ? [1.4, 0.8] : [1, 1]
+}
+
+/** 0..1 progress with a constant middle speed and eased start and stop. */
+function easeRamp(t: number, ramp: number): number {
+  const v = 1 / (1 - ramp)
+  if (t < ramp) return v * t * t / (2 * ramp)
+  if (t > 1 - ramp) return 1 - v * (1 - t) * (1 - t) / (2 * ramp)
+  return v * (t - ramp / 2)
+}
+
+/** Frame index of an animation that started `elapsed` ms ago. */
+function frameAt(elapsed: number, fps: number, count: number): number {
+  return Math.floor(Math.max(0, elapsed) * fps / 1000) % count
 }
 
 function spriteColorForState(state: SpriteState): string {
@@ -187,9 +219,7 @@ export default function FrierenLiquidText() {
     const hitmapCanvas = document.createElement('canvas')
     hitmapCanvas.width = 256; hitmapCanvas.height = 256
     const hitmapCtx = hitmapCanvas.getContext('2d', { willReadFrequently: true })!
-    let hitmap: Hitmap | null = null
-    let currentSpriteFrame: HTMLImageElement | null = null
-    let currentSpriteDrawSize = CURSOR_SIZE
+    const hitmaps = new Map<string, Hitmap>()
 
     // ── Sprite frames ──
     let idleLoaded = false, glidingLoaded = false, dashingLoaded = false, attackingLoaded = false
@@ -203,8 +233,15 @@ export default function FrierenLiquidText() {
     const mimicClosedFrames   = loadFrames([mimicClosedSrc],                                                                 () => { mimicClosedLoaded   = true; scheduleRender() })
     const mimicChompingFrames = loadFrames([mimicChompF0Src, mimicChompF1Src, mimicChompF2Src, mimicChompF3Src],             () => { mimicChompingLoaded = true; scheduleRender() })
     const mimicChewingFrames  = loadFrames([mimicChewF0Src, mimicChewF1Src, mimicChewF2Src, mimicChewF3Src],                () => { mimicChewingLoaded  = true; scheduleRender() })
-    const fernWalkFrames = loadFrames([fernWalkF0Src, fernWalkF1Src, fernWalkF2Src, fernWalkF3Src, fernWalkF4Src, fernWalkF5Src, fernWalkF6Src, fernWalkF7Src], () => { fernWalkLoaded = true; scheduleRender() })
+    const fernWalkFrames = loadFrames([fernWalkF0Src, fernWalkF1Src, fernWalkF2Src, fernWalkF3Src, fernWalkF4Src, fernWalkF5Src, fernWalkF6Src], () => { fernWalkLoaded = true; scheduleRender() })
     const fernPullFrames = loadFrames([fernPullF0Src, fernPullF1Src],                                                        () => { fernPullLoaded = true; scheduleRender() })
+
+    const poses: Record<Pose, { frames: HTMLImageElement[], loaded: () => boolean, fps: number }> = {
+      idle:      { frames: idleFrames,      loaded: () => idleLoaded,      fps: SPRITE_FPS },
+      gliding:   { frames: glidingFrames,   loaded: () => glidingLoaded,   fps: SPRITE_FPS },
+      dashing:   { frames: dashingFrames,   loaded: () => dashingLoaded,   fps: SPRITE_FPS },
+      attacking: { frames: attackingFrames, loaded: () => attackingLoaded, fps: ATTACKING_FPS },
+    }
 
     const flowerImg = new Image()
     flowerImg.onload = () => scheduleRender()
@@ -212,10 +249,14 @@ export default function FrierenLiquidText() {
 
     // ── Game state ──
     const cursor: CursorState = createCursor(100)
+    let pose: Pose = 'idle'  // last pose before a trap; still shown while the mimic bites
+    const recoil = { x: 0, y: 0, vx: 0, vy: 0 }
+    let simTime = 0          // ms of animation time; drives movement, sprites, beams and the trap
     let prepared: PreparedTextWithSegments[] | null = null
     let rafId = 0
     let scheduled = false
     let canvasH = window.innerHeight  // updated in resizeCanvas; used for layout region
+    let canvasFitted = false          // height has been fitted to the text since the last resize
 
     let beams: ZoltraakBeam[] = []
 
@@ -223,6 +264,7 @@ export default function FrierenLiquidText() {
     let mimicX = -9999, mimicY = -9999  // placed dynamically after first layout pass
     let mimicPlaced = false
     let trapActive = false, chompStartTime = 0, trapCooldownEnd = 0
+    let trapArmed = true   // cleared by a bite, set again once Frieren has left the mimic
     let fernX = -200, fernY = 0
     let fernState: 'idle' | 'running' | 'pulling' = 'idle'
     let fernPullStartTime = 0
@@ -235,7 +277,7 @@ export default function FrierenLiquidText() {
       const w = window.innerWidth
       // Start tall; computeLayout will shrink canvas to fit actual text content
       const h = Math.round(window.innerHeight * 1.6)
-      canvasH = h
+      canvasH = h; canvasFitted = false
       canvas.width = w * dpr; canvas.height = h * dpr
       canvas.style.width = `${w}px`; canvas.style.height = `${h}px`
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -243,18 +285,55 @@ export default function FrierenLiquidText() {
       // and cancel any trap in progress (its anchor point is about to move)
       mimicX = -9999; mimicY = -9999; mimicPlaced = false
       fernTargetX = 0; fernTargetY = 0
-      trapActive = false; cursor.trapped = false
+      trapActive = false; cursor.trapped = false; trapArmed = true
       mimicState = 'closed'; fernState = 'idle'; fernX = -200
     }
 
+    // ── Frieren's drawn position ──
+    // Swallowed: nothing of her is drawn until Fern has pulled her out
+    function frierenHidden() { return cursor.x < -1000 || (cursor.trapped && mimicState !== 'chomping') }
+
+    /** Centre of her sprite cell (without the idle bob): followed position + recoil + pose alignment. */
+    function spriteCentre(): [number, number] {
+      const px = crispSize(CURSOR_SIZE) / SPRITE_PX
+      const [ox, oy] = POSE_OFFSET[pose]
+      return [cursor.x + recoil.x + (cursor.facingLeft ? -ox : ox) * px, cursor.y + recoil.y + oy * px]
+    }
+    function bob() { return Math.sin(simTime / 300) * 4 }
+
+    function staffTip(): [number, number] {
+      const [cx, cy] = spriteCentre()
+      const size = crispSize(CURSOR_SIZE)
+      return [cx + (cursor.facingLeft ? -1 : 1) * STAFF_TIP_X * size, cy + bob() + STAFF_TIP_Y * size]
+    }
+
+    // Critically damped spring, solved exactly so it is frame-rate independent
+    function updateRecoil(steps: number) {
+      if (recoil.x === 0 && recoil.y === 0 && recoil.vx === 0 && recoil.vy === 0) return
+      const w = RECOIL_DAMPING, e = Math.exp(-w * steps)
+      const bx = recoil.vx + w * recoil.x, by = recoil.vy + w * recoil.y
+      recoil.x = (recoil.x + bx * steps) * e; recoil.vx = bx * e - w * recoil.x
+      recoil.y = (recoil.y + by * steps) * e; recoil.vy = by * e - w * recoil.y
+      if (Math.hypot(recoil.x, recoil.y) < 0.1 && Math.hypot(recoil.vx, recoil.vy) < 0.1) resetRecoil()
+    }
+    function resetRecoil() { recoil.x = recoil.y = recoil.vx = recoil.vy = 0 }
+
     // ── Hitmap ──
-    function buildHitmap(img: HTMLImageElement, size: number, facingLeft: boolean): Hitmap {
+    // One silhouette per pose: all its frames on top of each other. The text gap
+    // then depends on the pose only and does not move when the sprite animates.
+    function poseHitmap(p: Pose, size: number, facingLeft: boolean): Hitmap {
+      const key = `${p}|${size}|${facingLeft}`
+      let hm = hitmaps.get(key)
+      if (!hm) hitmaps.set(key, hm = buildHitmap(poses[p].frames, size, facingLeft))
+      return hm
+    }
+    function buildHitmap(frames: HTMLImageElement[], size: number, facingLeft: boolean): Hitmap {
       hitmapCanvas.width = size; hitmapCanvas.height = size
       hitmapCtx.clearRect(0, 0, size, size)
       hitmapCtx.save()
       if (facingLeft) { hitmapCtx.translate(size, 0); hitmapCtx.scale(-1, 1) }
       hitmapCtx.imageSmoothingEnabled = false  // same as the on-screen sprite (pixel art)
-      hitmapCtx.drawImage(img, 0, 0, size, size)
+      for (const img of frames) hitmapCtx.drawImage(img, 0, 0, size, size)
       hitmapCtx.restore()
       const data = hitmapCtx.getImageData(0, 0, size, size).data
       const rows: RowBounds[] = []
@@ -265,7 +344,7 @@ export default function FrierenLiquidText() {
         }
         rows.push(left === -1 ? null : { left, right })
       }
-      return { rows, size, img, facingLeft }
+      return { rows, size }
     }
 
     // sx/sy: the same scale renderCursor applies around the sprite centre
@@ -295,29 +374,40 @@ export default function FrierenLiquidText() {
       return [cursor.x + dx * scale, cursor.y + dy * scale]
     }
 
-    function fireZoltraak(toX: number, toY: number, timestamp: number) {
+    function fireZoltraak(toX: number, toY: number) {
       if (cursor.x < -1000 || cursor.trapped) return
       cursor.attackTimer = 30
-      const staffSign = cursor.facingLeft ? -1 : 1
-      const size = crispSize(CURSOR_SIZE)
-      const beamOriginX = cursor.x + staffSign * STAFF_TIP_X * size
-      const beamOriginY = cursor.y + STAFF_TIP_Y * size
+      cursor.spriteState = pose = 'attacking'
+      if (Math.abs(toX - cursor.x) >= 10) cursor.facingLeft = toX < cursor.x
       const [endX, endY] = resolveBeamEndpoint(toX, toY)
       const bdx = endX - cursor.x, bdy = endY - cursor.y
       const blen = Math.sqrt(bdx * bdx + bdy * bdy) || 1
-      cursor.recoilVx = -(bdx / blen) * 12
-      cursor.recoilVy = -(bdy / blen) * 12
-      beams.push({ x1: beamOriginX, y1: beamOriginY, x2: endX, y2: endY, startTime: timestamp })
+      const kick = RECOIL_PX * RECOIL_DAMPING * Math.E
+      recoil.vx = -(bdx / blen) * kick
+      recoil.vy = -(bdy / blen) * kick
+      const [x1, y1] = staffTip()
+      beams.push({ x1, y1, x2: endX, y2: endY, startTime: simTime })
       scheduleRender()
+    }
+
+    // Beams stay attached to the staff while she drifts, bobs and recoils
+    function updateBeams() {
+      beams = beams.filter(b => simTime - b.startTime < BEAM_DURATION)
+      if (beams.length === 0 || cursor.trapped || pose !== 'attacking') return
+      const [x1, y1] = staffTip()
+      for (const b of beams) { b.x1 = x1; b.y1 = y1 }
     }
 
     // ── Mimic / Fern ──
     function checkMimicTrap(timestamp: number) {
       if (trapActive || cursor.x < -1000) return
-      if (timestamp < trapCooldownEnd) return
       const dx = cursor.x - mimicX, dy = cursor.y - mimicY
-      if (dx * dx + dy * dy < MIMIC_HITBOX_R * MIMIC_HITBOX_R) {
-        trapActive = true; chompStartTime = timestamp; cursor.trapped = true
+      const distSq = dx * dx + dy * dy
+      if (distSq > TRAP_REARM_R * TRAP_REARM_R) trapArmed = true
+      if (!trapArmed || timestamp < trapCooldownEnd) return
+      if (distSq < MIMIC_HITBOX_R * MIMIC_HITBOX_R) {
+        trapActive = true; trapArmed = false; chompStartTime = timestamp; cursor.trapped = true
+        cursor.attackTimer = 0; resetRecoil()
         mimicState = 'chomping'
         fernStartX = Math.max(0, mimicX - 600); fernX = fernStartX; fernY = mimicY
         fernRunStartTime = timestamp; fernState = 'running'
@@ -326,12 +416,13 @@ export default function FrierenLiquidText() {
 
     function updateTrap(timestamp: number) {
       if (!trapActive) return
-      if (mimicState === 'chomping' && timestamp - chompStartTime > 200) mimicState = 'chewing'
+      if (mimicState === 'chomping' && timestamp - chompStartTime >= MIMIC_CHOMP_MS) mimicState = 'chewing'
       if (fernState === 'running') {
-        // Time-based walk: always FERN_RUN_MS, regardless of distance or refresh rate
+        // Time-based walk: always FERN_RUN_MS, regardless of distance or refresh rate.
+        // The walk frames follow the distance covered (see renderFern).
         const t = Math.min(1, (timestamp - fernRunStartTime) / FERN_RUN_MS)
-        fernX = fernStartX + (fernTargetX - fernStartX) * t
-        if (t >= 1) { fernX = fernTargetX; fernState = 'pulling'; fernPullStartTime = timestamp }
+        fernX = fernStartX + (fernTargetX - fernStartX) * easeRamp(t, FERN_RUN_RAMP)
+        if (t >= 1) { fernX = fernTargetX; fernState = 'pulling'; fernPullStartTime = fernRunStartTime + FERN_RUN_MS }
       }
       if (fernState === 'pulling' && timestamp - fernPullStartTime > PULL_DURATION_MS) {
         trapActive = false; cursor.trapped = false
@@ -358,6 +449,7 @@ export default function FrierenLiquidText() {
 
     function computeLayout(timestamp: number): PositionedLine[] {
       if (!prepared || prepared.length === 0) return []
+      const wrapsMimic = mimicPlaced  // false on the first pass, which only finds the mimic's place
       // The layout region must NOT be bounded by the current canvas height:
       // on narrow screens the text needs more than the initial canvas height,
       // and capping it here silently dropped the remaining paragraphs.
@@ -368,16 +460,15 @@ export default function FrierenLiquidText() {
         const intervals: Interval[] = []
 
         // Frieren — pixel hitmap
-        if (cursor.x > -1000 && !cursor.trapped) {
-          if (currentSpriteFrame) {
-            if (!hitmap || hitmap.img !== currentSpriteFrame || hitmap.size !== currentSpriteDrawSize || hitmap.facingLeft !== cursor.facingLeft) {
-              hitmap = buildHitmap(currentSpriteFrame, currentSpriteDrawSize, cursor.facingLeft)
-            }
-            const [sx, sy] = spriteScale(cursor.spriteState)
-            const si = getSpriteInterval(cursor.x, cursor.y, hitmap, bandTop, bandBottom, sx, sy)
+        if (!frierenHidden()) {
+          const [fx, fy] = spriteCentre()
+          if (poses[pose].loaded()) {
+            const hitmap = poseHitmap(pose, Math.round(crispSize(CURSOR_SIZE)), cursor.facingLeft)
+            const [sx, sy] = spriteScale(pose)
+            const si = getSpriteInterval(fx, fy, hitmap, bandTop, bandBottom, sx, sy)
             if (si) intervals.push(si)
           } else {
-            const ci = getEllipseIntervalForBand(cursor.x, cursor.y, cursor.radius * 0.42, cursor.radius, bandTop, bandBottom)
+            const ci = getEllipseIntervalForBand(fx, fy, cursor.radius * 0.42, cursor.radius, bandTop, bandBottom)
             if (ci) intervals.push(ci)
           }
         }
@@ -434,18 +525,23 @@ export default function FrierenLiquidText() {
           scheduleRender()  // trigger pass 2 which will apply mimic obstacle
         }
 
-        // Auto-size canvas to fit text + mimic
+        // Auto-size canvas to fit text + mimic. The first layouts (without, then
+        // with the text wrapped around the mimic) set the height;
+        // after that it only ever grows, and only once the text has used up the
+        // bottom padding, so the page below does not jump as the text reflows.
         const contentBottom = Math.max(
           lastLine.y + LINE_HEIGHT,
           mimicPlaced ? mimicY + MIMIC_SIZE / 2 : 0
         ) + GUTTER
-        if (Math.abs(contentBottom - canvasH) > LINE_HEIGHT) {
-          canvasH = contentBottom
+        const fits = canvasFitted ? contentBottom - GUTTER + 8 <= canvasH : Math.abs(contentBottom - canvasH) < 1
+        if (!fits) {
+          canvasH = contentBottom + (canvasFitted ? GROW_HEADROOM : 0)
           const dpr = window.devicePixelRatio || 1
-          canvas.height = contentBottom * dpr
-          canvas.style.height = `${contentBottom}px`
+          canvas.height = canvasH * dpr
+          canvas.style.height = `${canvasH}px`
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         }
+        if (wrapsMimic) canvasFitted = true
       }
 
       return allLines
@@ -479,14 +575,15 @@ export default function FrierenLiquidText() {
     function renderTextWithProximityColor(lines: PositionedLine[]) {
       lctx.font = FONT; lctx.textBaseline = 'top'
       const onScreen = cursor.x > -1000
+      const tintX = cursor.x + recoil.x, tintY = cursor.y + recoil.y
       for (const line of lines) {
         setJustifySpacing(line)
         if (!onScreen) { lctx.fillStyle = TEXT_COLOR; lctx.fillText(line.text, line.x, line.y); continue }
-        const dy = Math.abs(line.y + LINE_HEIGHT / 2 - cursor.y)
+        const dy = Math.abs(line.y + LINE_HEIGHT / 2 - tintY)
         if (dy >= cursor.radius) { lctx.fillStyle = TEXT_COLOR; lctx.fillText(line.text, line.x, line.y); continue }
         const tint = 1 - dy / cursor.radius
         const lineMidX = line.x + line.width / 2
-        if (lineMidX < cursor.x) {
+        if (lineMidX < tintX) {
           const fadeStart = line.x + line.width - FADE_PX * tint
           const si = findSplitIndex(line.text, fadeStart, line.x)
           const normal = line.text.slice(0, si), tinted = line.text.slice(si)
@@ -527,47 +624,32 @@ export default function FrierenLiquidText() {
 
     // ── Cursor rendering ──
     function renderCursor(timestamp: number) {
-      if (cursor.x < -1000 || cursor.trapped) return
-      const floatOffset = Math.sin(timestamp / 300) * 4
-      const cx = cursor.x, cy = cursor.y + floatOffset
-      const [scaleX, scaleY] = spriteScale(cursor.spriteState)
-      const alpha  = cursor.spriteState === 'attacking' ? 0.7 + 0.3 * Math.sin(timestamp / 40) : 1
+      if (frierenHidden()) return
+      const [cx, cy] = spriteCentre()
+      const [scaleX, scaleY] = spriteScale(pose)
 
       ctx.save()
-      const shake = cursor.spriteState === 'trapped' ? Math.sin(timestamp / 60) * 3 : 0
-      ctx.translate(snapPx(cx + shake), snapPx(cy))
+      ctx.translate(snapPx(cx), snapPx(cy + bob()))
       if (cursor.facingLeft) ctx.scale(-1, 1)
       ctx.scale(scaleX, scaleY)
-      ctx.globalAlpha = alpha
-
-      const spriteMap: Partial<Record<SpriteState, { frames: HTMLImageElement[], loaded: boolean, fps?: number }>> = {
-        idle:      { frames: idleFrames,      loaded: idleLoaded },
-        gliding:   { frames: glidingFrames,   loaded: glidingLoaded },
-        dashing:   { frames: dashingFrames,   loaded: dashingLoaded },
-        attacking: { frames: attackingFrames, loaded: attackingLoaded, fps: ATTACKING_FPS },
-      }
-      const entry = spriteMap[cursor.spriteState]
-      if (entry?.loaded) {
-        const fps = entry.fps ?? SPRITE_FPS
-        const frameIdx = Math.floor(timestamp / (1000 / fps)) % entry.frames.length
+      const { frames, loaded, fps } = poses[pose]
+      if (loaded()) {
         const drawSize = crispSize(CURSOR_SIZE)
-        currentSpriteFrame    = entry.frames[frameIdx]
-        currentSpriteDrawSize = Math.round(drawSize)
         ctx.imageSmoothingEnabled = false
-        ctx.drawImage(entry.frames[frameIdx], -drawSize / 2, -drawSize / 2, drawSize, drawSize)
+        ctx.drawImage(frames[frameAt(timestamp, fps, frames.length)], -drawSize / 2, -drawSize / 2, drawSize, drawSize)
       } else {
-        ctx.fillStyle = spriteColorForState(cursor.spriteState)
+        ctx.fillStyle = spriteColorForState(pose)
         ctx.fillRect(-CURSOR_SIZE / 2, -CURSOR_SIZE / 2, CURSOR_SIZE, CURSOR_SIZE)
         ctx.fillStyle = TEXT_COLOR
         ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-        ctx.fillText(cursor.spriteState, 0, 0)
+        ctx.fillText(pose, 0, 0)
       }
       ctx.restore()
     }
 
     // ── Aim reticle ──
     function renderAimReticle() {
-      if (cursor.mouseX < -1000 || cursor.trapped) return
+      if (cursor.mouseX < -1000) return
       const mx = cursor.mouseX, my = cursor.mouseY, S = 8
       ctx.save()
       ctx.strokeStyle = MAGIC_COLOR; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.7; ctx.setLineDash([])
@@ -599,10 +681,10 @@ export default function FrierenLiquidText() {
       if (mimicState === 'closed' && mimicClosedLoaded) {
         ctx.drawImage(mimicClosedFrames[0], -half, -half, size, size)
       } else if (mimicState === 'chomping' && mimicChompingLoaded) {
-        const fi = Math.floor(timestamp / (1000 / MIMIC_CHOMP_FPS)) % mimicChompingFrames.length
+        const fi = Math.min(mimicChompingFrames.length - 1, Math.floor((timestamp - chompStartTime) * MIMIC_CHOMP_FPS / 1000))
         ctx.drawImage(mimicChompingFrames[fi], -half, -half, size, size)
       } else if (mimicState === 'chewing' && mimicChewingLoaded) {
-        const fi = Math.floor(timestamp / (1000 / MIMIC_CHEW_FPS)) % mimicChewingFrames.length
+        const fi = frameAt(timestamp - chompStartTime - MIMIC_CHOMP_MS, MIMIC_CHEW_FPS, mimicChewingFrames.length)
         ctx.drawImage(mimicChewingFrames[fi], -half, -half, size, size)
       } else {
         ctx.fillStyle = mimicState === 'closed' ? GOLD_COLOR : '#8B2020'
@@ -623,10 +705,10 @@ export default function FrierenLiquidText() {
       const anchorY   = isPulling ? mimicY : fernY
       ctx.save(); ctx.translate(snapPx(anchorX), snapPx(anchorY)); ctx.imageSmoothingEnabled = false
       if (fernState === 'running' && fernWalkLoaded) {
-        const fi = Math.floor(timestamp / (1000 / FERN_WALK_FPS)) % fernWalkFrames.length
+        const fi = Math.floor((fernX - fernStartX) / FERN_WALK_STEP) % fernWalkFrames.length
         ctx.drawImage(fernWalkFrames[fi], -half, -half, drawSize, drawSize)
       } else if (fernState === 'pulling' && fernPullLoaded) {
-        const fi = Math.floor(timestamp / (1000 / FERN_PULL_FPS)) % fernPullFrames.length
+        const fi = frameAt(timestamp - fernPullStartTime, FERN_PULL_FPS, fernPullFrames.length)
         ctx.drawImage(fernPullFrames[fi], -half, -half, drawSize, drawSize)
       } else {
         ctx.fillStyle = '#6B4E8A'; ctx.fillRect(-20, -26, 40, 52)
@@ -648,20 +730,20 @@ export default function FrierenLiquidText() {
       if (beams.length > 0 || fernState === 'running') return null
       return [
         canvas.width, canvasH, prepared ? 1 : 0, flowerImg.complete ? 1 : 0,
-        cursor.x, cursor.y, cursor.trapped ? 1 : 0, cursor.facingLeft ? 1 : 0, cursor.spriteState,
-        currentSpriteFrame?.src ?? '', currentSpriteDrawSize,
+        cursor.x, cursor.y, recoil.x, recoil.y, frierenHidden() ? 1 : 0, cursor.facingLeft ? 1 : 0,
+        pose, poses[pose].loaded() ? 1 : 0, crispSize(CURSOR_SIZE),
         mimicPlaced ? 1 : 0, mimicX, mimicY, fernState,
       ].join('|')
     }
 
     // Bounding boxes (CSS px) of everything drawn on top of the static layer
-    // while settled: Frieren (incl. bob, dash stretch, trap shake), reticle, mimic.
+    // while settled: Frieren (incl. bob, dash stretch), reticle, mimic.
     type DirtyRect = { x: number; y: number; w: number; h: number }
     let prevSpriteRects: DirtyRect[] | null = null
-    function currentSpriteRects(timestamp: number): DirtyRect[] {
+    function currentSpriteRects(): DirtyRect[] {
       const rects: DirtyRect[] = []
       const box = (cx: number, cy: number, half: number) => rects.push({ x: cx - half, y: cy - half, w: half * 2, h: half * 2 })
-      if (cursor.x > -1000) box(cursor.x, cursor.y + Math.sin(timestamp / 300) * 4, crispSize(CURSOR_SIZE) * 1.4 / 2 + 8)
+      if (!frierenHidden()) box(spriteCentre()[0], spriteCentre()[1] + bob(), crispSize(CURSOR_SIZE) * 1.4 / 2 + 8)
       if (cursor.mouseX > -1000) box(cursor.mouseX, cursor.mouseY, 12)
       if (mimicPlaced) box(mimicX, mimicY, crispSize(MIMIC_SIZE) / 2 + 4)
       return rects
@@ -678,14 +760,21 @@ export default function FrierenLiquidText() {
       renderTextWithProximityColor(lines)
     }
 
-    function render(timestamp: number) {
+    function render(rafTime: number) {
       scheduled = false
-      const steps = lastTs ? Math.min(MAX_FRAME_STEPS, Math.max(0.01, (timestamp - lastTs) / FRAME_MS)) : 1
-      lastTs = timestamp
-      updateCursor(cursor, steps)
+      // One clock for everything that moves, so nothing gets out of step on slow
+      // frames, in a hidden tab or while scrolled out of view.
+      const elapsed = lastTs ? rafTime - lastTs : FRAME_MS
+      const dt = elapsed > STALL_MS ? FRAME_MS : Math.max(0.1, elapsed)
+      lastTs = rafTime
+      simTime += dt
+      const timestamp = simTime
+      updateCursor(cursor, dt / FRAME_MS)
+      if (cursor.spriteState !== 'trapped') pose = cursor.spriteState
+      updateRecoil(dt / FRAME_MS)
       updateTrap(timestamp)
       checkMimicTrap(timestamp)
-      beams = beams.filter(b => timestamp - b.startTime < BEAM_DURATION)
+      updateBeams()
 
       const key = staticLayerKey()
       const layerChanged = key === null || key !== layerKey
@@ -701,7 +790,7 @@ export default function FrierenLiquidText() {
       // Restore the static layer. When only the idle sprites move (the common
       // "settled" case), repaint just the areas they covered last frame and
       // cover now, instead of the whole canvas.
-      const spriteRects = currentSpriteRects(timestamp)
+      const spriteRects = currentSpriteRects()
       const partial = !layerChanged && prevSpriteRects !== null && beams.length === 0 &&
         !trapActive && fernState === 'idle' && mimicState === 'closed'
       ctx.save()
@@ -748,7 +837,7 @@ export default function FrierenLiquidText() {
     }
     function setTarget(cx: number, cy: number) {
       if (cursor.mouseX < -1000) { cursor.x = cx; cursor.y = cy }
-      if (!cursor.trapped) { cursor.mouseX = cx; cursor.mouseY = cy }
+      cursor.mouseX = cx; cursor.mouseY = cy  // also while trapped, so she heads there once freed
       scheduleRender()
     }
 
@@ -767,7 +856,7 @@ export default function FrierenLiquidText() {
     const onMouseDown = (e: MouseEvent) => {
       if (reducedMotion || e.button !== 0 || e.target !== canvas) return
       const [cx, cy] = pointerToCanvas(e.clientX, e.clientY)
-      requestAnimationFrame((ts) => fireZoltraak(cx, cy, ts))
+      fireZoltraak(cx, cy)
     }
     // Mobile browsers fire resize when the URL bar shows/hides while
     // scrolling; layout only depends on width, so ignore height-only changes.
@@ -784,8 +873,8 @@ export default function FrierenLiquidText() {
         // Static page: text, background and closed mimic only; normal pointer
         canvas.style.cursor = 'auto'
         cursor.x = cursor.y = cursor.mouseX = cursor.mouseY = -9999
-        cursor.recoilVx = cursor.recoilVy = 0; cursor.attackTimer = 0
-        cursor.trapped = false; trapActive = false
+        resetRecoil(); cursor.attackTimer = 0
+        cursor.trapped = false; trapActive = false; trapArmed = true
         beams = []; mimicState = 'closed'; fernState = 'idle'; fernX = -200
         lastClientX = null
       } else {
