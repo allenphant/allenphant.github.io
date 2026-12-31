@@ -28,8 +28,7 @@ CVwebsite/
 │   └── deploy.yml              ← 自動部署設定
 ├── public/                     ← 靜態檔案（直接複製到輸出）
 │   ├── favicon.svg             ← 瀏覽器標籤圖示
-│   ├── robots.txt              ← SEO 爬蟲設定
-│   └── resume.pdf              ← 履歷下載（需自行放入）
+│   └── robots.txt              ← SEO 爬蟲設定
 ├── src/
 │   ├── components/             ← 可重用元件
 │   │   ├── Hero.astro          ← 首頁大橫幅
@@ -156,7 +155,7 @@ site: 'https://allenphant.github.io',
 |------|------|------|
 | 5 | `href: "https://github.com/allenphant"` | GitHub 連結 |
 | 11 | `href: "https://linkedin.com/in/allenphant"` | LinkedIn 連結。**改成你的真實網址，或刪除整個物件** |
-| 16 | `href: "mailto:contact@allenphant.dev"` | Email 連結。**改成你的信箱** |
+| - | `mailto:${CONTACT_EMAIL}` | Email 連結。信箱統一在 `src/lib/site.ts` 修改 |
 | 25 | `allenphant` | 版權文字中的名字 |
 
 **想加其他社群（例如 Twitter/X）**：在 `socialLinks` 陣列加一個物件，格式：
@@ -198,7 +197,6 @@ site: 'https://allenphant.github.io',
 | 62 | `profile?.bio \|\| "I'm a software developer..."` | 如果 GitHub bio 是空的，會顯示這段 fallback 文字。**改成你的介紹** |
 | 65-68 | `I enjoy solving complex problems...` | About Me 的第二段文字。**改成你自己的話** |
 | 84 | `new Date().getFullYear() - 2020` | 計算 coding 年資。`2020` 是起算年份。**改成你開始寫程式的年份** |
-| 120-129 | `Download Resume` 按鈕 | 連到 `/resume.pdf`。你需要把 PDF 放到 `public/resume.pdf` |
 
 **想增減經歷**：直接在 `experiences` 陣列加減物件就好，由上到下 = 由新到舊。
 
@@ -243,7 +241,7 @@ const skillCategories = [
 |------|------|------|
 | 11 | `Get in Touch` | 頁面標題 |
 | 12-13 | `Have a question or want to work together?...` | 副標題 |
-| 20 | `mailto:contact@allenphant.dev` | Email 連結。**改成你的信箱** |
+| - | `mailto:${CONTACT_EMAIL}` | Email 連結。信箱統一在 `src/lib/site.ts` 修改 |
 | 29 | `https://github.com/allenphant` | GitHub 連結 |
 | 40 | `https://linkedin.com/in/allenphant` | LinkedIn 連結。**改成你的網址** |
 
@@ -558,7 +556,6 @@ schedule:
 | 精選某些 repo | 編輯 `src/data/projects.json` 的 `featured` 陣列 |
 | 隱藏某些 repo | 編輯 `src/data/projects.json` 的 `hidden` 陣列 |
 | 給 repo 加標籤 | 在 GitHub repo 頁面 → About 齒輪 → 加 Topics |
-| 放履歷 PDF | 把 `resume.pdf` 放到 `public/` 資料夾 |
 | 加新頁面 | 在 `src/pages/` 建新 `.astro` 檔 + 在 `Navbar.astro` 加連結 |
 | 手動觸發重建 | GitHub → Actions → Run workflow |
 
